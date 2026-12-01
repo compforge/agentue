@@ -3,9 +3,9 @@
 ## Language coverage
 
 The Python SDK implements the complete callback lifecycle and heartbeat
-recovery described below. The Go SDK currently provides the Redis EventBridge
-and resumable delivery primitives; its host application remains the execution
-owner and supplies any recovery policy.
+recovery described below. The Go SDK currently provides background callback execution, cooperative cross-instance cancellation and
+Redis delivery. The host supplies its durable completion callback and recovery
+policy after process loss.
 
 ## Lifecycle
 

@@ -147,7 +147,8 @@ func (bridge *RedisEventBridge) State(ctx context.Context, taskID string) (State
 		return State{}, fmt.Errorf("decode event stream %q sequence: %w", taskID, err)
 	}
 	return State{
-		TaskID: taskID, Status: Status(values["status"]), LastSeq: lastSeq,
+		CancelRequested: values["cancel_requested"] == "1",
+		TaskID:          taskID, Status: Status(values["status"]), LastSeq: lastSeq,
 		LastCursor: values["last_cursor"], InitialModel: json.RawMessage(values["initial_model"]),
 	}, nil
 }
@@ -278,4 +279,34 @@ func text(value any) string {
 
 func containsRedisError(err error, value string) bool {
 	return err != nil && strings.Contains(err.Error(), value)
+}
+
+// Serialize cancellation and outcome selection across instances. Completion
+// remains invisible to readers until the host's durable callback succeeds.
+var executionControlScript = redis.NewScript(`
+local status = redis.call('HGET', KEYS[1], 'status')
+if not status then return redis.error_reply('AGENTUE_NOT_FOUND') end
+if status ~= 'running' then return status end
+local finishing = redis.call('HGET', KEYS[1], 'finishing')
+if ARGV[1] == 'cancel' then
+  if not finishing then redis.call('HSET', KEYS[1], 'cancel_requested', '1') end
+  return status
+end
+if finishing then return finishing end
+local outcome = ARGV[2]
+if redis.call('HGET', KEYS[1], 'cancel_requested') == '1' then outcome = 'cancelled' end
+redis.call('HSET', KEYS[1], 'finishing', outcome)
+return outcome
+`)
+
+func (b *RedisEventBridge) executionControl(ctx context.Context, id, operation string, status Status) (Status, error) {
+	s, err := executionControlScript.Run(ctx, b.client, []string{b.stateKey(id)}, operation, string(status)).Text()
+	if err != nil && containsRedisError(err, "AGENTUE_NOT_FOUND") {
+		return "", ErrNotFound
+	}
+	return Status(s), err
+}
+
+func (b *RedisEventBridge) beginCompletion(ctx context.Context, id string, status Status) (Status, error) {
+	return b.executionControl(ctx, id, "complete", status)
 }
