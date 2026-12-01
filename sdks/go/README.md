@@ -21,6 +21,13 @@ owns connection configuration and shutdown. This keeps AgentUE independent of
 the host service's Redis topology while allowing separate producer and consumer
 instances to share one task timeline.
 
+To reserve connections for publishing and task control, set
+`BridgeOptions.LongClient` to a second client with its own pool pointing
+to the same Redis database. Only `Read` (blocking XREAD) uses this client.
+`EventsThrough` (XRANGE), state reads, and writes use the primary client.
+The application closes both clients. With the option omitted, all operations
+share the primary client.
+
 ```go
 bridge := runner.NewRedisEventBridge(redisClient, runner.BridgeOptions{
     KeyPrefix: "myapp:agentue",
