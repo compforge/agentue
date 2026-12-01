@@ -15,21 +15,23 @@ var (
 type Status string
 
 const (
+	StatusCancelled Status = "cancelled"
 	StatusRunning   Status = "running"
 	StatusCompleted Status = "completed"
 	StatusFailed    Status = "failed"
 )
 
 func (status Status) Terminal() bool {
-	return status == StatusCompleted || status == StatusFailed
+	return status == StatusCompleted || status == StatusFailed || status == StatusCancelled
 }
 
 type State struct {
-	TaskID       string
-	Status       Status
-	LastSeq      uint64
-	LastCursor   string
-	InitialModel json.RawMessage
+	CancelRequested bool
+	TaskID          string
+	Status          Status
+	LastSeq         uint64
+	LastCursor      string
+	InitialModel    json.RawMessage
 }
 
 type StoredEvent struct {

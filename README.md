@@ -98,7 +98,7 @@ schema/            Language-neutral JSON Schemas
 conformance/       Shared fixtures for SDK implementations
 sdks/python/       agentue.ui and agentue.runner
 sdks/typescript/   TypeScript UI event protocol SDK
-sdks/go/           Go UI protocol and Redis Runner building blocks
+sdks/go/           Go UI protocol, background Runner and Redis Streams delivery
 docs/              Runtime design and operating contracts
 ```
 

@@ -7,10 +7,14 @@ The Go SDK contains small, independently usable packages:
 - `storage` provides `Frame` / `Unframe` helpers for bounded physical storage of
   large logical blocks. See [storage framing](../../docs/storage.md).
 
-The Go `runner` package currently exposes transport and reconstruction building
-blocks. The Python SDK additionally provides the four-callback execution owner,
-heartbeat scanner, and event-loop watchdog. A Go host therefore owns execution
-and recovery policy while reusing AgentUE's event timeline.
+The Go `runner.Runner` owns background execution. `Start` initializes the stream
+and calls `PreStart` before returning; `Prepare` and `Execute` run on a
+service-owned context. `Complete` commits the durable outcome before it
+becomes terminal in Redis. `Cancel` can be called from another instance and
+`Close` waits for local producers. Callbacks must honor context cancellation.
+Applications can publish their own JSON events and use `EventBridge.Read` for
+delivery, or publish AgentUE patch events and use `Replayer` to reconstruct them.
+Python additionally provides heartbeat scanning and takeover after process loss.
 
 The Redis bridge accepts an existing `redis.UniversalClient`; the application
 owns connection configuration and shutdown. This keeps AgentUE independent of
