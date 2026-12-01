@@ -62,13 +62,13 @@ func TestRedisEventBridgeDefaultPrefix(t *testing.T) {
 	}
 }
 
-func TestRedisEventBridgeBlockingReadClient(t *testing.T) {
+func TestRedisEventBridgeLongClient(t *testing.T) {
 	server := miniredis.RunT(t)
 	primary := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	reader := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	t.Cleanup(func() { _ = primary.Close() })
 	t.Cleanup(func() { _ = reader.Close() })
-	bridge := NewRedisEventBridge(primary, BridgeOptions{BlockingReadClient: reader})
+	bridge := NewRedisEventBridge(primary, BridgeOptions{LongClient: reader})
 	ctx := t.Context()
 	const id = "task"
 	if err := bridge.Initialize(ctx, id, nil, json.RawMessage(`"start"`), 0); err != nil {

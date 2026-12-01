@@ -58,8 +58,8 @@ type BridgeOptions struct {
 	TaskTTL   time.Duration
 	ReadBlock time.Duration
 	ReadCount int64
-	// BlockingReadClient optionally isolates XREAD BLOCK on a separate pool.
+	// LongClient optionally isolates XREAD BLOCK on a separate pool.
 	// Both clients must address the same Redis data and are owned by the caller.
 	// When nil, Read uses the client passed to NewRedisEventBridge.
-	BlockingReadClient redis.UniversalClient
+	LongClient redis.UniversalClient
 }
