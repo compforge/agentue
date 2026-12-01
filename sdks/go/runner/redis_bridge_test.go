@@ -62,6 +62,41 @@ func TestRedisEventBridgeDefaultPrefix(t *testing.T) {
 	}
 }
 
+func TestRedisEventBridgeBlockingReadClient(t *testing.T) {
+	server := miniredis.RunT(t)
+	primary := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	reader := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = primary.Close() })
+	t.Cleanup(func() { _ = reader.Close() })
+	bridge := NewRedisEventBridge(primary, BridgeOptions{BlockingReadClient: reader})
+	ctx := t.Context()
+	const id = "task"
+	if err := bridge.Initialize(ctx, id, nil, json.RawMessage(`"start"`), 0); err != nil {
+		t.Fatal(err)
+	}
+	if events, err := bridge.Read(ctx, id, "0-0"); err != nil || len(events) != 1 {
+		t.Fatalf("initial read = %v, %v", events, err)
+	}
+
+	// Losing the blocking read pool must leave the producer and replay history usable.
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bridge.Read(ctx, id, "0-0"); !errors.Is(err, redis.ErrClosed) {
+		t.Fatalf("read after closing reader = %v, want redis.ErrClosed", err)
+	}
+	cursor, err := bridge.Publish(ctx, id, json.RawMessage(`"delta"`), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if events, err := bridge.EventsThrough(ctx, id, cursor); err != nil || len(events) != 2 {
+		t.Fatalf("history = %v, %v", events, err)
+	}
+	if state, err := bridge.State(ctx, id); err != nil || state.LastCursor != cursor {
+		t.Fatalf("state = %v, %v", state, err)
+	}
+}
+
 func TestRedisEventBridgeAcrossInstances(t *testing.T) {
 	server := miniredis.RunT(t)
 	clientA := redis.NewClient(&redis.Options{Addr: server.Addr()})

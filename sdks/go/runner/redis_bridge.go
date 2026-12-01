@@ -100,6 +100,9 @@ func NewRedisEventBridge(client redis.UniversalClient, options BridgeOptions) *R
 	if options.ReadCount <= 0 {
 		options.ReadCount = defaultReadCount
 	}
+	if options.BlockingReadClient == nil {
+		options.BlockingReadClient = client
+	}
 	return &RedisEventBridge{client: client, options: options}
 }
 
@@ -194,7 +197,7 @@ func (bridge *RedisEventBridge) Read(ctx context.Context, taskID, after string) 
 	if after == "" {
 		after = "0-0"
 	}
-	values, err := bridge.client.XRead(ctx, &redis.XReadArgs{
+	values, err := bridge.options.BlockingReadClient.XRead(ctx, &redis.XReadArgs{
 		Streams: []string{bridge.streamKey(taskID), after},
 		Count:   bridge.options.ReadCount, Block: bridge.options.ReadBlock,
 	}).Result()
