@@ -3,7 +3,8 @@
 The Go SDK contains small, independently usable packages:
 
 - `ui` implements AgentUE events, validation, and deterministic reduction.
-- `runner` provides a Redis Streams event bridge and resumable delivery.
+- `eventbridge` stores task timelines in Redis Streams and supports resumable delivery.
+- `runner` executes background callbacks and coordinates cancellation and completion.
 - `storage` provides `Frame` / `Unframe` helpers for bounded physical storage of
   large logical blocks. See [storage framing](../../docs/storage.md).
 
@@ -12,8 +13,8 @@ and calls `PreStart` before returning; `Prepare` and `Execute` run on a
 service-owned context. `Complete` commits the durable outcome before it
 becomes terminal in Redis. `Cancel` can be called from another instance and
 `Close` waits for local producers. Callbacks must honor context cancellation.
-Applications can publish their own JSON events and use `EventBridge.Read` for
-delivery, or publish AgentUE patch events and use `Replayer` to reconstruct them.
+Applications can publish their own JSON events and use `eventbridge.Bridge.Read` for
+delivery, or publish AgentUE patch events and use `eventbridge.Replayer` to reconstruct them.
 Python additionally provides heartbeat scanning and takeover after process loss.
 
 The Redis bridge accepts an existing `redis.UniversalClient`; the application
@@ -22,23 +23,26 @@ the host service's Redis topology while allowing separate producer and consumer
 instances to share one task timeline.
 
 To reserve connections for publishing and task control, set
-`BridgeOptions.LongClient` to a second client with its own pool pointing
+`eventbridge.RedisOptions.LongClient` to a second client with its own pool pointing
 to the same Redis database. Only `Read` (blocking XREAD) uses this client.
 `EventsThrough` (XRANGE), state reads, and writes use the primary client.
 The application closes both clients. With the option omitted, all operations
 share the primary client.
 
 ```go
-bridge := runner.NewRedisEventBridge(redisClient, runner.BridgeOptions{
+bridge := eventbridge.NewRedis(redisClient, eventbridge.RedisOptions{
     KeyPrefix: "myapp:agentue",
     TaskTTL:   24 * time.Hour,
 })
 
-replayer := runner.Replayer{Bridge: bridge}
-err := replayer.Stream(ctx, taskID, lastEventID, func(event runner.Delivery) error {
+replayer := eventbridge.Replayer{Bridge: bridge}
+err := replayer.Stream(ctx, taskID, lastEventID, func(event eventbridge.Delivery) error {
     return writeSSE(event.Cursor, event.Data)
 })
 ```
+
+Hosts with their own executor can use the bridge directly. To run callbacks with the SDK,
+pass the same bridge to `runner.New(bridge)` and call `Close` during shutdown.
 
 Applications retain ownership of task creation, authorization, durable business
 state, and HTTP routing. AgentUE owns the event protocol, Redis delivery state,

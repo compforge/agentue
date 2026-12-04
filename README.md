@@ -53,8 +53,8 @@ Go applications can use the UI reducer and Redis event bridge directly:
 go get github.com/compforge/agentue/sdks/go
 ```
 
-The Go module exposes `ui` for protocol events and deterministic reduction, and
-`runner` for the Redis bridge and resumable delivery.
+The Go module exposes `ui` for protocol events and deterministic reduction,
+`eventbridge` for Redis timelines and replay, and `runner` for background execution.
 
 The bare `agentue` package is a dependency-free namespace. `agentue[ui]` does not install Redis or Runner dependencies.
 

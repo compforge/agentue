@@ -3,8 +3,8 @@
 ## Language coverage
 
 The Python SDK implements the complete callback lifecycle and heartbeat
-recovery described below. The Go SDK currently provides background callback execution, cooperative cross-instance cancellation and
-Redis delivery. The host supplies its durable completion callback and recovery
+recovery described below. The Go SDK provides Redis delivery and replay in `eventbridge`. Its optional
+`runner` package adds background callback execution and cooperative cross-instance cancellation. The host supplies its durable completion callback and recovery
 policy after process loss.
 
 ## Lifecycle

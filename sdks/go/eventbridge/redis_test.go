@@ -1,4 +1,4 @@
-package runner
+package eventbridge
 
 import (
 	"context"
@@ -12,13 +12,13 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-func TestRedisEventBridgeKeySuffixes(t *testing.T) {
+func TestRedisKeySuffixes(t *testing.T) {
 	for _, tc := range []struct{ prefix, id, base string }{
 		{"", "opaque-id", "agentue:runner:opaque-id"},
 		{"", "tenant:{conversation}/output%1", "agentue:runner:tenant:{conversation}/output%1"},
 		{"example:agentue", "message/123", "example:agentue:message/123"},
 	} {
-		bridge := NewRedisEventBridge(nil, BridgeOptions{KeyPrefix: tc.prefix})
+		bridge := NewRedis(nil, RedisOptions{KeyPrefix: tc.prefix})
 		if got := bridge.stateKey(tc.id); got != tc.base+":state" {
 			t.Fatalf("state key for %q = %q", tc.id, got)
 		}
@@ -28,12 +28,12 @@ func TestRedisEventBridgeKeySuffixes(t *testing.T) {
 	}
 }
 
-func TestRedisEventBridgeDefaultPrefix(t *testing.T) {
+func TestRedisDefaultPrefix(t *testing.T) {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	t.Cleanup(func() { _ = client.Close() })
-	producer := NewRedisEventBridge(client, BridgeOptions{})
-	consumer := NewRedisEventBridge(client, BridgeOptions{})
+	producer := NewRedis(client, RedisOptions{})
+	consumer := NewRedis(client, RedisOptions{})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	const taskID = "message/123"
@@ -62,13 +62,13 @@ func TestRedisEventBridgeDefaultPrefix(t *testing.T) {
 	}
 }
 
-func TestRedisEventBridgeLongClient(t *testing.T) {
+func TestRedisLongClient(t *testing.T) {
 	server := miniredis.RunT(t)
 	primary := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	reader := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	t.Cleanup(func() { _ = primary.Close() })
 	t.Cleanup(func() { _ = reader.Close() })
-	bridge := NewRedisEventBridge(primary, BridgeOptions{LongClient: reader})
+	bridge := NewRedis(primary, RedisOptions{LongClient: reader})
 	ctx := t.Context()
 	const id = "task"
 	if err := bridge.Initialize(ctx, id, nil, json.RawMessage(`"start"`), 0); err != nil {
@@ -97,16 +97,16 @@ func TestRedisEventBridgeLongClient(t *testing.T) {
 	}
 }
 
-func TestRedisEventBridgeAcrossInstances(t *testing.T) {
+func TestRedisAcrossInstances(t *testing.T) {
 	server := miniredis.RunT(t)
 	clientA := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	clientB := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	t.Cleanup(func() { _ = clientA.Close() })
 	t.Cleanup(func() { _ = clientB.Close() })
 
-	options := BridgeOptions{KeyPrefix: "test", ReadBlock: time.Millisecond, TaskTTL: time.Hour}
-	bridgeA := NewRedisEventBridge(clientA, options)
-	bridgeB := NewRedisEventBridge(clientB, options)
+	options := RedisOptions{KeyPrefix: "test", ReadBlock: time.Millisecond, TaskTTL: time.Hour}
+	bridgeA := NewRedis(clientA, options)
+	bridgeB := NewRedis(clientB, options)
 	ctx := context.Background()
 	start := mustEvent(t, ui.Event{
 		Op: ui.OpStart, Seq: 1,
@@ -158,9 +158,9 @@ func TestReplayerResumesWithSnapshotAcrossInstances(t *testing.T) {
 	t.Cleanup(func() { _ = clientA.Close() })
 	t.Cleanup(func() { _ = clientB.Close() })
 
-	options := BridgeOptions{KeyPrefix: "test", ReadBlock: time.Millisecond}
-	producer := NewRedisEventBridge(clientA, options)
-	consumer := NewRedisEventBridge(clientB, options)
+	options := RedisOptions{KeyPrefix: "test", ReadBlock: time.Millisecond}
+	producer := NewRedis(clientA, options)
+	consumer := NewRedis(clientB, options)
 	ctx := context.Background()
 	start := mustEvent(t, ui.Event{
 		Op: ui.OpStart, Seq: 1,
@@ -232,4 +232,32 @@ func mustEvent(t *testing.T, event ui.Event) json.RawMessage {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// An invalid proposal must leave both cancellation and later completion available.
+func TestBeginCompletionValidatesOutcome(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	b := NewRedis(client, RedisOptions{})
+	ctx := t.Context()
+	if err := b.Initialize(ctx, "task", nil, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.BeginCompletion(ctx, "task", StatusRunning); err == nil {
+		t.Fatal("accepted a nonterminal outcome")
+	}
+	if _, err := b.RequestCancel(ctx, "task"); err != nil {
+		t.Fatal(err)
+	}
+	for _, proposal := range []Status{StatusCompleted, StatusFailed} {
+		status, err := b.BeginCompletion(ctx, "task", proposal)
+		if err != nil || status != StatusCancelled {
+			t.Fatalf("BeginCompletion = %q, %v", status, err)
+		}
+	}
+	state, err := b.State(ctx, "task")
+	if err != nil || state.Status != StatusRunning {
+		t.Fatalf("before durable completion: %+v, %v", state, err)
+	}
 }
