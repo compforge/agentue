@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/compforge/agentue/sdks/go/eventbridge"
 )
 
 // Callbacks bind an execution to the host's durable state and event format.
@@ -17,11 +19,22 @@ type Callbacks struct {
 	PreStart func(context.Context) error
 	Prepare  func(context.Context) error
 	Execute  func(context.Context, func(json.RawMessage, uint64) error) error
-	Complete func(context.Context, Status, error) error
+	Complete func(context.Context, eventbridge.Status, error) error
+}
+
+// ExecutionBridge provides the producer operations used by Runner.
+type ExecutionBridge interface {
+	Initialize(context.Context, string, json.RawMessage, json.RawMessage, uint64) error
+	Delete(context.Context, string) error
+	State(context.Context, string) (eventbridge.State, error)
+	Publish(context.Context, string, json.RawMessage, uint64) (string, error)
+	RequestCancel(context.Context, string) (eventbridge.Status, error)
+	BeginCompletion(context.Context, string, eventbridge.Status) (eventbridge.Status, error)
+	MarkTerminal(context.Context, string, eventbridge.Status) error
 }
 
 type Runner struct {
-	bridge  *RedisEventBridge
+	bridge  ExecutionBridge
 	ctx     context.Context
 	stop    context.CancelFunc
 	mu      sync.Mutex
@@ -29,7 +42,7 @@ type Runner struct {
 	workers sync.WaitGroup
 }
 
-func NewRunner(bridge *RedisEventBridge) *Runner {
+func New(bridge ExecutionBridge) *Runner {
 	ctx, stop := context.WithCancel(context.Background())
 	return &Runner{bridge: bridge, ctx: ctx, stop: stop}
 }
@@ -109,15 +122,15 @@ func (r *Runner) execute(id string, cb Callbacks) error {
 	})
 	cancel()
 	<-watched
-	status := StatusCompleted
+	status := eventbridge.StatusCompleted
 	if err != nil {
-		status = StatusFailed
+		status = eventbridge.StatusFailed
 	}
 	final, stop := context.WithTimeout(context.Background(), 10*time.Second)
 	defer stop()
-	chosen, claimErr := r.bridge.beginCompletion(final, id, status)
+	chosen, claimErr := r.bridge.BeginCompletion(final, id, status)
 	if claimErr != nil {
-		chosen = StatusFailed
+		chosen = eventbridge.StatusFailed
 	}
 	if finishErr := callPhase(func() error { return cb.Complete(final, chosen, errors.Join(err, claimErr)) }); finishErr != nil {
 		return errors.Join(claimErr, finishErr)
@@ -136,6 +149,6 @@ func callPhase(f func() error) (err error) {
 
 // Cancel is cooperative. A running result means the producer is finalizing or
 // will observe the request. Only a terminal result guarantees completion.
-func (r *Runner) Cancel(ctx context.Context, id string) (Status, error) {
-	return r.bridge.executionControl(ctx, id, "cancel", "")
+func (r *Runner) Cancel(ctx context.Context, id string) (eventbridge.Status, error) {
+	return r.bridge.RequestCancel(ctx, id)
 }

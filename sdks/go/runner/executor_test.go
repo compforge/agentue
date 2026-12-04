@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/compforge/agentue/sdks/go/eventbridge"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -15,14 +16,15 @@ func TestRunnerDisconnectAndCancel(t *testing.T) {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	defer client.Close()
-	b := NewRedisEventBridge(client, BridgeOptions{})
-	worker := NewRunner(b)
+	b := eventbridge.NewRedis(client, eventbridge.RedisOptions{})
+	// Give the worker only the producer operations.
+	worker := New(struct{ ExecutionBridge }{b})
 	defer worker.Close()
-	remote := NewRunner(NewRedisEventBridge(client, BridgeOptions{}))
+	remote := New(eventbridge.NewRedis(client, eventbridge.RedisOptions{}))
 	defer remote.Close()
 	req, disconnect := context.WithCancel(context.Background())
 	ready := make(chan struct{})
-	outcome := make(chan Status, 1)
+	outcome := make(chan eventbridge.Status, 1)
 	gate := make(chan struct{})
 	defer close(gate)
 	err := worker.Start(req, "abc", nil, json.RawMessage(`{}`), 0, Callbacks{
@@ -31,7 +33,7 @@ func TestRunnerDisconnectAndCancel(t *testing.T) {
 			<-ctx.Done()
 			return ctx.Err()
 		},
-		Complete: func(ctx context.Context, s Status, _ error) error {
+		Complete: func(ctx context.Context, s eventbridge.Status, _ error) error {
 			outcome <- s
 			select {
 			case <-gate:
@@ -50,12 +52,12 @@ func TestRunnerDisconnectAndCancel(t *testing.T) {
 		t.Fatal("reader cancellation stopped execution")
 	case <-time.After(20 * time.Millisecond):
 	}
-	if status, err := remote.Cancel(context.Background(), "abc"); err != nil || status != StatusRunning {
+	if status, err := remote.Cancel(context.Background(), "abc"); err != nil || status != eventbridge.StatusRunning {
 		t.Fatalf("cancel = %s, %v", status, err)
 	}
 	select {
 	case s := <-outcome:
-		if s != StatusCancelled {
+		if s != eventbridge.StatusCancelled {
 			t.Fatal(s)
 		}
 	case <-time.After(2 * time.Second):
@@ -67,7 +69,7 @@ func TestRunnerDisconnectAndCancel(t *testing.T) {
 	}
 	gate <- struct{}{}
 	worker.Close()
-	if status, err := remote.Cancel(context.Background(), "abc"); err != nil || status != StatusCancelled {
+	if status, err := remote.Cancel(context.Background(), "abc"); err != nil || status != eventbridge.StatusCancelled {
 		t.Fatalf("repeat cancel = %s, %v", status, err)
 	}
 }
@@ -76,18 +78,18 @@ func TestRunnerFailedPreStart(t *testing.T) {
 	server := miniredis.RunT(t)
 	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
 	defer client.Close()
-	b := NewRedisEventBridge(client, BridgeOptions{})
-	r := NewRunner(b)
+	b := eventbridge.NewRedis(client, eventbridge.RedisOptions{})
+	r := New(b)
 	defer r.Close()
 	err := r.Start(context.Background(), "absent", nil, nil, 0, Callbacks{
 		PreStart: func(context.Context) error { return errors.New("write failed") },
 		Execute:  func(context.Context, func(json.RawMessage, uint64) error) error { t.Fatal("started"); return nil },
-		Complete: func(context.Context, Status, error) error { t.Fatal("completed"); return nil },
+		Complete: func(context.Context, eventbridge.Status, error) error { t.Fatal("completed"); return nil },
 	})
 	if err == nil {
 		t.Fatal("missing pre-start error")
 	}
-	if _, err = b.State(context.Background(), "absent"); !errors.Is(err, ErrNotFound) {
+	if _, err = b.State(context.Background(), "absent"); !errors.Is(err, eventbridge.ErrNotFound) {
 		t.Fatal(err)
 	}
 }

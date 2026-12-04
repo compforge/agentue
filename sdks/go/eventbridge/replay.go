@@ -1,4 +1,4 @@
-package runner
+package eventbridge
 
 import (
 	"context"
@@ -22,7 +22,7 @@ type Delivery struct {
 // Every delivery starts with a full model and ends with an end event, whether
 // the caller starts at the beginning or resumes from a transport cursor.
 type Replayer struct {
-	Bridge       EventBridge
+	Bridge       Bridge
 	PingInterval time.Duration
 }
 

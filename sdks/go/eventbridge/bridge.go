@@ -1,12 +1,10 @@
-package runner
+// Package eventbridge stores task event timelines and replays them to readers.
+package eventbridge
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
-
-	"github.com/redis/go-redis/v9"
 )
 
 var (
@@ -41,7 +39,7 @@ type StoredEvent struct {
 	Data   json.RawMessage
 }
 
-type EventBridge interface {
+type Bridge interface {
 	Initialize(context.Context, string, json.RawMessage, json.RawMessage, uint64) error
 	Delete(context.Context, string) error
 	State(context.Context, string) (State, error)
@@ -49,17 +47,4 @@ type EventBridge interface {
 	EventsThrough(context.Context, string, string) ([]StoredEvent, error)
 	Read(context.Context, string, string) ([]StoredEvent, error)
 	MarkTerminal(context.Context, string, Status) error
-}
-
-type BridgeOptions struct {
-	// KeyPrefix namespaces task keys. Empty defaults to "agentue:runner".
-	// Redis keys are KeyPrefix + ":" + taskID + ":state" or ":events".
-	KeyPrefix string
-	TaskTTL   time.Duration
-	ReadBlock time.Duration
-	ReadCount int64
-	// LongClient optionally isolates XREAD BLOCK on a separate pool.
-	// Both clients must address the same Redis data and are owned by the caller.
-	// When nil, Read uses the client passed to NewRedisEventBridge.
-	LongClient redis.UniversalClient
 }

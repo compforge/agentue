@@ -1,4 +1,4 @@
-package runner
+package eventbridge
 
 import (
 	"context"
@@ -81,13 +81,26 @@ redis.call('EXPIRE', KEYS[2], ARGV[3])
 return 'OK'
 `)
 
-// RedisEventBridge persists Runner events and liveness without owning the Redis client.
-type RedisEventBridge struct {
-	client  redis.UniversalClient
-	options BridgeOptions
+type RedisOptions struct {
+	// KeyPrefix namespaces task keys. Empty defaults to "agentue:runner".
+	// Redis keys are KeyPrefix + ":" + taskID + ":state" or ":events".
+	KeyPrefix string
+	TaskTTL   time.Duration
+	ReadBlock time.Duration
+	ReadCount int64
+	// LongClient optionally isolates XREAD BLOCK on a separate pool.
+	// Both clients must address the same Redis data and are owned by the caller.
+	// When nil, Read uses the client passed to NewRedis.
+	LongClient redis.UniversalClient
 }
 
-func NewRedisEventBridge(client redis.UniversalClient, options BridgeOptions) *RedisEventBridge {
+// Redis stores task events and stream state without owning the Redis client.
+type Redis struct {
+	client  redis.UniversalClient
+	options RedisOptions
+}
+
+func NewRedis(client redis.UniversalClient, options RedisOptions) *Redis {
 	if options.KeyPrefix == "" {
 		options.KeyPrefix = defaultKeyPrefix
 	}
@@ -103,10 +116,10 @@ func NewRedisEventBridge(client redis.UniversalClient, options BridgeOptions) *R
 	if options.LongClient == nil {
 		options.LongClient = client
 	}
-	return &RedisEventBridge{client: client, options: options}
+	return &Redis{client: client, options: options}
 }
 
-func (bridge *RedisEventBridge) Initialize(
+func (bridge *Redis) Initialize(
 	ctx context.Context,
 	taskID string,
 	initialModel json.RawMessage,
@@ -130,14 +143,14 @@ func (bridge *RedisEventBridge) Initialize(
 	return nil
 }
 
-func (bridge *RedisEventBridge) Delete(ctx context.Context, taskID string) error {
+func (bridge *Redis) Delete(ctx context.Context, taskID string) error {
 	if err := bridge.client.Del(ctx, bridge.stateKey(taskID), bridge.streamKey(taskID)).Err(); err != nil {
 		return fmt.Errorf("delete event stream %q: %w", taskID, err)
 	}
 	return nil
 }
 
-func (bridge *RedisEventBridge) State(ctx context.Context, taskID string) (State, error) {
+func (bridge *Redis) State(ctx context.Context, taskID string) (State, error) {
 	values, err := bridge.client.HGetAll(ctx, bridge.stateKey(taskID)).Result()
 	if err != nil {
 		return State{}, fmt.Errorf("read event stream %q: %w", taskID, err)
@@ -156,7 +169,7 @@ func (bridge *RedisEventBridge) State(ctx context.Context, taskID string) (State
 	}, nil
 }
 
-func (bridge *RedisEventBridge) Publish(
+func (bridge *Redis) Publish(
 	ctx context.Context,
 	taskID string,
 	event json.RawMessage,
@@ -182,7 +195,7 @@ func (bridge *RedisEventBridge) Publish(
 	return text(value), nil
 }
 
-func (bridge *RedisEventBridge) EventsThrough(ctx context.Context, taskID, end string) ([]StoredEvent, error) {
+func (bridge *Redis) EventsThrough(ctx context.Context, taskID, end string) ([]StoredEvent, error) {
 	if end == "" {
 		end = "+"
 	}
@@ -193,7 +206,7 @@ func (bridge *RedisEventBridge) EventsThrough(ctx context.Context, taskID, end s
 	return storedEvents(values), nil
 }
 
-func (bridge *RedisEventBridge) Read(ctx context.Context, taskID, after string) ([]StoredEvent, error) {
+func (bridge *Redis) Read(ctx context.Context, taskID, after string) ([]StoredEvent, error) {
 	if after == "" {
 		after = "0-0"
 	}
@@ -214,7 +227,7 @@ func (bridge *RedisEventBridge) Read(ctx context.Context, taskID, after string) 
 	return result, nil
 }
 
-func (bridge *RedisEventBridge) MarkTerminal(ctx context.Context, taskID string, status Status) error {
+func (bridge *Redis) MarkTerminal(ctx context.Context, taskID string, status Status) error {
 	if !status.Terminal() {
 		return fmt.Errorf("invalid terminal status %q", status)
 	}
@@ -237,19 +250,19 @@ func (bridge *RedisEventBridge) MarkTerminal(ctx context.Context, taskID string,
 	return nil
 }
 
-func (bridge *RedisEventBridge) stateKey(taskID string) string {
+func (bridge *Redis) stateKey(taskID string) string {
 	return bridge.redisKey(taskID, RedisStateKeySuffix)
 }
 
-func (bridge *RedisEventBridge) streamKey(taskID string) string {
+func (bridge *Redis) streamKey(taskID string) string {
 	return bridge.redisKey(taskID, RedisEventsKeySuffix)
 }
 
-func (bridge *RedisEventBridge) redisKey(taskID, suffix string) string {
+func (bridge *Redis) redisKey(taskID, suffix string) string {
 	return fmt.Sprintf(RedisKeyFormat, bridge.options.KeyPrefix, taskID, suffix)
 }
 
-func (bridge *RedisEventBridge) ttlSeconds() int64 {
+func (bridge *Redis) ttlSeconds() int64 {
 	seconds := int64(bridge.options.TaskTTL / time.Second)
 	if seconds < 1 {
 		return 1
@@ -302,7 +315,7 @@ redis.call('HSET', KEYS[1], 'finishing', outcome)
 return outcome
 `)
 
-func (b *RedisEventBridge) executionControl(ctx context.Context, id, operation string, status Status) (Status, error) {
+func (b *Redis) executionControl(ctx context.Context, id, operation string, status Status) (Status, error) {
 	s, err := executionControlScript.Run(ctx, b.client, []string{b.stateKey(id)}, operation, string(status)).Text()
 	if err != nil && containsRedisError(err, "AGENTUE_NOT_FOUND") {
 		return "", ErrNotFound
@@ -310,6 +323,16 @@ func (b *RedisEventBridge) executionControl(ctx context.Context, id, operation s
 	return Status(s), err
 }
 
-func (b *RedisEventBridge) beginCompletion(ctx context.Context, id string, status Status) (Status, error) {
+// RequestCancel records a cooperative stop if completion has not begun.
+func (b *Redis) RequestCancel(ctx context.Context, id string) (Status, error) {
+	return b.executionControl(ctx, id, "cancel", "")
+}
+
+// BeginCompletion atomically chooses the terminal outcome, honoring an earlier
+// cancellation. Readers observe that outcome once the host calls MarkTerminal.
+func (b *Redis) BeginCompletion(ctx context.Context, id string, status Status) (Status, error) {
+	if !status.Terminal() {
+		return "", fmt.Errorf("invalid terminal status %q", status)
+	}
 	return b.executionControl(ctx, id, "complete", status)
 }
