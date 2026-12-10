@@ -2,7 +2,6 @@
 
 The Go SDK contains small, independently usable packages:
 
-- `codemode` runs JavaScript against a host-supplied set of tools.
 - `ui` implements AgentUE events, validation, and deterministic reduction.
 - `eventbridge` stores task timelines in Redis Streams and supports resumable delivery.
 - `runner` executes background callbacks and coordinates cancellation and completion.
@@ -79,28 +78,3 @@ Use `ui.ProtocolVersion` for new models. `ui.ValidateBlock` accepts either block
 form; `ui.ValidateModel` checks model versions and unique block IDs. These checks
 also run when parsing or applying a `start` event; whole-block `set` validates its
 block representation. Blocks remain JSON maps, as in the existing Go API.
-
-## Code Mode
-
-Import `github.com/compforge/agentue/sdks/go/codemode`. Call `codemode.New` once and reuse the sandbox. Each call to `Run` creates an isolated QuickJS/WASM instance. The host supplies the model's tool descriptions and binds names to its existing authorized dispatcher. A tool takes JSON arguments and returns JSON; a Go error rejects its JavaScript promise.
-
-```go
-sandbox, err := codemode.New(ctx, codemode.Limits{MaxParallel: 4})
-if err != nil {
-    return err
-}
-defer sandbox.Close(context.Background())
-
-result, err := sandbox.Run(ctx, codemode.Request{
-    CallID: "review-1",
-    Tools:  map[string]codemode.Tool{"search": search, "read": read},
-    Script: `const hits = await tools.search({symbol: "Retry"});
-             if (!hits.length) return [];
-             const lines = await tools.read(hits[0]);
-             return {path: hits[0].path, lines};`,
-})
-```
-
-Record `result.Calls` on success and failure. Each record identifies the parent and the host invocation, status, and elapsed time including queueing. Only `result.Output` and `result.Truncated` belong in the next model request. Output is the JSON encoding of the script's return value. An oversized return keeps a UTF-8 prefix and sets `Truncated`; treat that prefix as display text. Intermediate tool results stay inside the execution.
-
-By default one script has 30 seconds, 64 tool calls, one active callback and 32 KiB of final output. Adjust these with `Limits`. Independent calls can overlap via `Promise.all` when the host raises `MaxParallel`; use explicit `await` for ordered operations. Each run has a 16 MiB JS heap and a 64 MiB WASM memory ceiling. Host callbacks must respect their context and bound the size of data they return. Cancellation stops guest execution and signals outstanding callbacks. Effects of completed callbacks remain the host's responsibility.
