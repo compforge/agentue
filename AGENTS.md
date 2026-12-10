@@ -16,7 +16,7 @@ agentue/
 ├── conformance/              # 各 SDK 共用的协议测试用例
 ├── sdks/python/              # Python UI 协议与 Runner
 ├── sdks/typescript/           # TypeScript UI 协议、reducer 和 SSE 编解码
-├── sdks/go/                   # Go UI 协议、后台 Runner 和 Redis 交付组件与可选 storage 分片工具
+├── sdks/go/                   # Go UI 协议、Runner、Redis 交付、storage 分片与 codemode 工具执行
 ├── docs/                     # Runner 与 storage 设计及使用边界
 ├── scripts/                  # 版本同步与只读检查
 └── Makefile                  # 格式化、lint 和各语言测试入口

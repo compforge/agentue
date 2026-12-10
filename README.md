@@ -2,10 +2,11 @@
 
 AgentUE is a lightweight agent devloop kit. It provides small, composable pieces for running agents, delivering live state, and keeping execution outcomes recoverable.
 
-The first release contains two capabilities:
+The SDKs expose these independently usable capabilities:
 
 - `agentue.ui`: a stateful event model for live interaction, persisted snapshots, and replay.
 - `agentue.runner`: a four-phase task runner with live/execute separation, a Redis bridge, and heartbeat recovery.
+- Go [`codemode`](sdks/go/README.md#code-mode): isolated JavaScript that composes host tools and returns selected evidence in one model turn.
 
 ```text
                          Redis bridge
